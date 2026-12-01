@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.34;
 
+// experimental SMTChecker
+pragma experimental SMTChecker; 
+
 import "@openzeppelin/contracts/token/ERC721/ERC721.sol";
 
 contract SistemVerifikasiIjazah is ERC721 {
@@ -176,6 +179,14 @@ contract SistemVerifikasiIjazah is ERC721 {
         // Status awal ijazah adalah aktif / belum dicabut.
         ijazahDicabut[_nomorIjazah] = false;
 
+        // Invariansi: Token ID dan data ijazah harus konsisten.
+        assert(tokenId > 0);
+        assert(tokenIdIjazah[_nomorIjazah] == tokenId);
+        assert(dataIjazah[_nomorIjazah].tahunLulus == _tahunLulus);
+        assert(ijazahByTokenId[tokenId].tahunLulus == _tahunLulus);
+        assert(ownerOf(tokenId) != address(0));
+        assert(nextTokenId > tokenId);
+
         emit IjazahDitambahkan(
             _nomorIjazah,
             _nama,
@@ -221,6 +232,10 @@ contract SistemVerifikasiIjazah is ERC721 {
         // Tidak menghapus data atau membakar NFT.
         // Hanya mengubah status keabsahan ijazah.
         ijazahDicabut[_nomorIjazah] = true;
+
+        // Invariansi: Ijazah yang dicabut tetap tercatat dan berstatus dicabut.
+        assert(ijazahDicabut[_nomorIjazah] == true);
+        assert(dataIjazah[_nomorIjazah].tahunLulus != 0);
 
         emit IjazahDicabut(
             _nomorIjazah,
@@ -338,6 +353,11 @@ contract SistemVerifikasiIjazah is ERC721 {
 
         valid =
             terdaftar && !dicabut;
+
+        // Invariansi: Status terdaftar, dicabut, dan valid harus konsisten.
+        assert(!valid || terdaftar);
+        assert(!dicabut || terdaftar);
+        assert(valid == (terdaftar && !dicabut));
     }
 
     // ==========================================
