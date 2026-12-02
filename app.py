@@ -1,5 +1,6 @@
 import json
 import hashlib
+import os
 from pathlib import Path
 from datetime import datetime
 from io import BytesIO
@@ -38,7 +39,9 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
-RPC_URL = "http://127.0.0.1:8545"
+# Konfigurasi sensitif dibaca dari environment variable, bukan ditulis di kode.
+RPC_URL = os.getenv("RPC_URL", "http://127.0.0.1:8545")
+ADMIN_PRIVATE_KEY = os.getenv("ADMIN_PRIVATE_KEY", "").strip()
 PROJECT_DIR = Path(__file__).parent
 DEPLOYMENT_PATH = PROJECT_DIR / "deployment.json"
 ARTIFACT_PATH = (
@@ -366,6 +369,52 @@ try:
 except Exception as error:
     st.error(f"Gagal memuat Smart Contract: {error}")
     st.stop()
+
+# Kunci admin wajib disediakan melalui environment variable.
+# Jangan pernah menaruh private key asli di source code atau GitHub.
+if not ADMIN_PRIVATE_KEY:
+    st.error(
+        "ADMIN_PRIVATE_KEY belum diatur. Atur melalui environment variable "
+        "sebelum menjalankan aplikasi."
+    )
+    st.stop()
+
+try:
+    ADMIN_ACCOUNT = w3.eth.account.from_key(ADMIN_PRIVATE_KEY)
+    SIGNER_ADDRESS = Web3.to_checksum_address(ADMIN_ACCOUNT.address)
+    if SIGNER_ADDRESS != ADMIN_ADDRESS:
+        st.error(
+            "Private key yang dikonfigurasi bukan milik admin pada smart contract. "
+            "Periksa ADMIN_PRIVATE_KEY dan deployment.json."
+        )
+        st.stop()
+except Exception:
+    st.error("ADMIN_PRIVATE_KEY tidak valid. Periksa konfigurasi tanpa membagikan kuncinya.")
+    st.stop()
+
+
+def send_admin_transaction(function_call):
+    """Bangun, tanda tangani, dan kirim transaksi menggunakan kunci admin lokal."""
+    nonce = w3.eth.get_transaction_count(SIGNER_ADDRESS, "pending")
+    transaction = function_call.build_transaction({
+        "from": SIGNER_ADDRESS,
+        "nonce": nonce,
+        "chainId": w3.eth.chain_id,
+        "gas": function_call.estimate_gas({"from": SIGNER_ADDRESS}),
+        "gasPrice": w3.eth.gas_price,
+    })
+    signed_transaction = w3.eth.account.sign_transaction(
+        transaction,
+        private_key=ADMIN_PRIVATE_KEY,
+    )
+
+    # Kompatibilitas Web3.py versi baru dan versi lama.
+    raw_transaction = getattr(
+        signed_transaction,
+        "raw_transaction",
+        getattr(signed_transaction, "rawTransaction", None),
+    )
+    return w3.eth.send_raw_transaction(raw_transaction)
 
 if "riwayat_verifikasi" not in st.session_state:
     st.session_state.riwayat_verifikasi = []
@@ -810,14 +859,16 @@ elif page == "Issue Certificate":
         else:
             try:
                 pemilik_checksum = Web3.to_checksum_address(pemilik.strip())
-                tx_hash = contract.functions.tambahIjazah(
-                    nama.strip(),
-                    nim.strip(),
-                    prodi.strip(),
-                    nomor.strip(),
-                    int(tahun),
-                    pemilik_checksum,
-                ).transact({"from": ADMIN_ADDRESS})
+                tx_hash = send_admin_transaction(
+                    contract.functions.tambahIjazah(
+                        nama.strip(),
+                        nim.strip(),
+                        prodi.strip(),
+                        nomor.strip(),
+                        int(tahun),
+                        pemilik_checksum,
+                    )
+                )
                 st.info("Transaksi dikirim. Menunggu konfirmasi blockchain...")
                 receipt = w3.eth.wait_for_transaction_receipt(tx_hash)
                 add_transaction_record("Penerbitan Ijazah", tx_hash, receipt)
@@ -1058,9 +1109,10 @@ elif page == "Wallet & Transaction":
         st.info("Belum ada transaksi yang dilakukan melalui sesi aplikasi ini.")
 
     st.warning(
-        "Catatan integrasi: tombol MetaMask di atas menghubungkan dan memeriksa wallet. "
-        "Transaksi Web3.py pada versi ini tetap ditandatangani akun admin yang tersedia "
-        "pada node Hardhat, bukan langsung oleh MetaMask."
+        "Catatan keamanan: MetaMask digunakan untuk menghubungkan dan memeriksa wallet. "
+        "Transaksi aplikasi ditandatangani di sisi server menggunakan ADMIN_PRIVATE_KEY "
+        "yang disediakan melalui environment variable, bukan menggunakan akun unlocked "
+        "dari node Hardhat. Pastikan kunci tersebut hanya untuk jaringan pengujian lokal."
     )
 
 
@@ -1092,10 +1144,12 @@ elif page == "Cabut Ijazah":
             st.warning("Nomor ijazah dan alasan wajib diisi.")
         else:
             try:
-                tx_hash = contract.functions.cabutIjazah(
-                    nomor_cabut.strip(),
-                    alasan.strip(),
-                ).transact({"from": ADMIN_ADDRESS})
+                tx_hash = send_admin_transaction(
+                    contract.functions.cabutIjazah(
+                        nomor_cabut.strip(),
+                        alasan.strip(),
+                    )
+                )
                 st.info("Transaksi dikirim. Menunggu konfirmasi...")
                 receipt = w3.eth.wait_for_transaction_receipt(tx_hash)
                 add_transaction_record("Pencabutan Ijazah", tx_hash, receipt)

@@ -1,3 +1,4 @@
+require("@nomicfoundation/hardhat-ethers");
 
 module.exports = {
   solidity: {
