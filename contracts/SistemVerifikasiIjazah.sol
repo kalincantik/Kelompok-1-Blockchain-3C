@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.34;
 
-// experimental SMTChecker
-pragma experimental SMTChecker; 
 
 import "@openzeppelin/contracts/token/ERC721/ERC721.sol";
 
@@ -89,6 +87,17 @@ contract SistemVerifikasiIjazah is ERC721 {
         _;
     }
 
+    // Mencegah fungsi penerbitan dipanggil kembali saat _safeMint
+    // menjalankan callback onERC721Received pada kontrak penerima.
+    bool private _entered;
+
+    modifier nonReentrant() {
+        require(!_entered, "Transaksi sedang berlangsung");
+        _entered = true;
+        _;
+        _entered = false;
+    }
+
     // ==========================================
     // CONSTRUCTOR ERC-721
     // ==========================================
@@ -119,6 +128,7 @@ contract SistemVerifikasiIjazah is ERC721 {
     )
         public
         onlyAdmin
+        nonReentrant
         returns (uint256)
     {
         require(
@@ -161,9 +171,7 @@ contract SistemVerifikasiIjazah is ERC721 {
         uint256 tokenId = nextTokenId;
         nextTokenId++;
 
-        // Menerbitkan NFT kepada alamat pemilik.
-        _safeMint(_pemilik, tokenId);
-
+        // EFFECTS: simpan seluruh perubahan state sebelum interaksi eksternal.
         Ijazah memory dataBaru = Ijazah(
             _nama,
             _nim,
@@ -175,23 +183,26 @@ contract SistemVerifikasiIjazah is ERC721 {
         dataIjazah[_nomorIjazah] = dataBaru;
         ijazahByTokenId[tokenId] = dataBaru;
         tokenIdIjazah[_nomorIjazah] = tokenId;
-
-        // Status awal ijazah adalah aktif / belum dicabut.
         ijazahDicabut[_nomorIjazah] = false;
 
-        // Invariansi: Token ID dan data ijazah harus konsisten.
-        assert(tokenId > 0);
-        assert(tokenIdIjazah[_nomorIjazah] == tokenId);
-        assert(dataIjazah[_nomorIjazah].tahunLulus == _tahunLulus);
-        assert(ijazahByTokenId[tokenId].tahunLulus == _tahunLulus);
-        assert(ownerOf(tokenId) != address(0));
-        assert(nextTokenId > tokenId);
-
+        // Catat penerbitan setelah state konsisten.
         emit IjazahDitambahkan(
             _nomorIjazah,
             _nama,
             tokenId
         );
+
+        // INTERACTION: _safeMint dapat memanggil callback penerima NFT.
+        // nonReentrant mencegah penerbitan ulang selama callback berlangsung.
+        _safeMint(_pemilik, tokenId);
+
+        // Invariansi diperiksa setelah NFT berhasil dicetak.
+        assert(tokenId > 0);
+        assert(tokenIdIjazah[_nomorIjazah] == tokenId);
+        assert(dataIjazah[_nomorIjazah].tahunLulus == _tahunLulus);
+        assert(ijazahByTokenId[tokenId].tahunLulus == _tahunLulus);
+        assert(ownerOf(tokenId) == _pemilik);
+        assert(nextTokenId > tokenId);
 
         return tokenId;
     }
